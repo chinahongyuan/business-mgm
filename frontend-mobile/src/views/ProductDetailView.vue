@@ -155,7 +155,7 @@ import StarRating from "@/components/StarRating.vue";
 import { useSessionStore } from "@/stores/session";
 import { attachDetailImageClicks, attachExclusiveVideoPlayback, enhanceDetailHtml } from "@/utils/detailHtml";
 import { formatDateTimeZh } from "@/utils/formatDateTime";
-import { attachDeferredMedia } from "@/utils/detailMedia";
+import { attachDetailMedia } from "@/utils/detailMedia";
 import type { MediaMap } from "@/utils/media";
 
 const route = useRoute();
@@ -254,7 +254,7 @@ watch(
     if (htmlRoot.value && safeHtml.value) {
       const d1 = attachExclusiveVideoPlayback(htmlRoot.value);
       const d2 = attachDetailImageClicks(htmlRoot.value, (url) => openLightbox(url));
-      const d3 = attachDeferredMedia(htmlRoot.value);
+      const d3 = attachDetailMedia(htmlRoot.value);
       detachDetailMedia = () => {
         d1();
         d2();
@@ -419,15 +419,6 @@ onUnmounted(() => {
   padding: 10px 14px; min-height: 44px; cursor: pointer; font: inherit;
 }
 .pd__empty .pd__retry { display: block; margin: 14px auto 0; }
-.pd__html :deep(.detail-video) { margin: 12px 0; max-width: 100%; }
-.pd__html :deep(.detail-video video) { display: block; width: 100%; height: auto; min-height: 160px; object-fit: contain; }
-.pd__html :deep(.detail-video__toolbar) { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; padding: 8px 0; }
-.pd__html :deep(.detail-video__play), .pd__html :deep(.detail-video__quality) {
-  border: 1px solid #94a3b8; border-radius: 8px; padding: 8px 14px; min-height: 44px;
-  font: inherit; font-size: 14px; background: #f8fafc; color: #0c4a6e; cursor: pointer;
-}
-.pd__html :deep(.detail-video__play:disabled) { cursor: wait; }
-.pd__html :deep(.detail-video__status) { font-size: 13px; color: #475569; }
 .pd__retry:focus-visible, .pd__html :deep(button:focus-visible), .pd__html :deep(select:focus-visible) {
   outline: 2px solid #0369a1; outline-offset: 3px;
 }
@@ -769,10 +760,88 @@ onUnmounted(() => {
   -webkit-tap-highlight-color: transparent;
 }
 
-.pd__html :deep(video) {
-  max-width: 100%;
+.pd__html :deep(.detail-video-figure) { margin-inline: 0; }
+
+.pd__html :deep(.detail-video) {
+  width: 100%;
+  margin: 12px auto;
+}
+
+.pd__html :deep(.detail-video__frame) {
+  position: relative;
+  display: grid;
+  place-items: center;
+  aspect-ratio: var(--video-ratio, 16 / 9);
+  max-height: min(70svh, 34rem);
+  overflow: hidden;
   border-radius: 8px;
-  background: #000;
+  background: #0f172a;
+}
+
+.pd__html :deep(.detail-video__frame video) {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.pd__html :deep(.detail-video__play:not([hidden])) {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  padding: 0;
+  border: 1px solid rgb(248 250 252 / 65%);
+  border-radius: 50%;
+  background: rgb(15 23 42 / 85%);
+  color: #f8fafc;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.pd__html :deep(.detail-video__play::before) {
+  content: "";
+  margin-left: 4px;
+  border: solid transparent;
+  border-width: 9px 0 9px 15px;
+  border-left-color: currentColor;
+}
+
+.pd__html :deep(.detail-video__play:active) { transform: scale(0.96); }
+.pd__html :deep(.detail-video__play[aria-disabled="true"]) { cursor: wait; }
+.pd__html :deep(.detail-video__play:focus-visible) {
+  outline-color: #f8fafc;
+  box-shadow: 0 0 0 7px #0f172a;
+}
+
+.pd__html :deep(.detail-video__toolbar) {
+  display: flex;
+  align-items: center;
+}
+
+.pd__html :deep(.detail-video__quality) {
+  min-height: 44px;
+  margin: 8px 0 0 auto;
+  padding: 4px 10px;
+  border: 1px solid #94a3b8;
+  border-radius: 8px;
+  background: #f8fafc;
+  color: #0c4a6e;
+  font: inherit;
+  font-size: 0.875rem;
+  cursor: pointer;
+}
+
+.pd__html :deep(.detail-video__status) {
+  color: #475569;
+  font-size: 0.8125rem;
+}
+
+.pd__html :deep(.detail-video__status:not(:empty)) {
+  padding: 8px 8px 0 0;
 }
 
 .pd__reviewsHint,
@@ -971,11 +1040,8 @@ onUnmounted(() => {
   }
 
   /* 宽屏访问移动端：详情内视频略缩小，避免占满栏宽 */
-  .pd__html :deep(video) {
-    max-width: min(100%, 28rem);
-    margin-left: auto;
-    margin-right: auto;
-    display: block;
+  .pd__html :deep(.detail-video) {
+    max-width: 28rem;
   }
 }
 

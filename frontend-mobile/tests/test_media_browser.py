@@ -31,20 +31,19 @@ def page(browser):
     context.close()
 
 
-def test_video_sources_remain_inert_until_explicit_play(page):
+def test_video_has_one_play_button_on_the_poster(page):
     result = page.evaluate("""async () => {
       const { enhanceDetailHtml } = await import('/src/utils/detailHtml.ts');
       const root = document.querySelector('main');
-      root.innerHTML = enhanceDetailHtml('<video autoplay preload="auto" src="/uploads/a.mp4"><source src="/uploads/b.webm" type="video/webm"></video>');
-      return {src: root.querySelector('video').getAttribute('src'),
-        nested: root.querySelector('source').getAttribute('src'),
-        autoplay: root.querySelector('video').autoplay,
-        play: root.querySelector('button')?.textContent};
+      root.innerHTML = enhanceDetailHtml('<video autoplay controls poster="/uploads/cover.jpg" src="/uploads/a.mp4"></video>');
+      const video = root.querySelector('video');
+      const button = root.querySelector('button');
+      return {poster: video.getAttribute('poster'), autoplay: video.autoplay, controls: video.controls,
+        buttonCount: root.querySelectorAll('button').length, label: button.getAttribute('aria-label'),
+        sameStage: video.parentElement === button.parentElement};
     }""")
-    assert result["src"] is None
-    assert result["nested"] is None
-    assert result["autoplay"] is False
-    assert result["play"] == "播放视频"
+    assert result == {"poster": "/uploads/cover.jpg", "autoplay": False, "controls": False,
+                      "buttonCount": 1, "label": "播放视频", "sameStage": True}
 
 
 def test_detail_responsive_images_preserve_original_and_reserve_dimensions(page):
@@ -105,27 +104,45 @@ def test_media_binding_occurs_after_detail_mount(page):
     expect(page.get_by_role("dialog", name="图片预览")).to_be_visible()
 
 
-def test_video_quality_selection_does_not_download_before_play_and_retry_is_available(page):
-    requested = []
-    page.route("**/uploads/**", lambda route: (requested.append(route.request.url), route.fulfill(status=404)))
+def test_video_preloads_selected_quality_and_falls_back_without_autoplay(page):
+    page.route("**/uploads/low.mp4", lambda route: None)
+    page.route("**/uploads/hd.mp4", lambda route: route.fulfill(status=404))
+    page.route("**/uploads/original.mp4", lambda route: route.fulfill(status=404))
     page.evaluate("""async () => {
-      const { prepareDetailMedia, attachDeferredMedia } = await import('/src/utils/detailMedia.ts');
+      const { prepareDetailMedia, attachDetailMedia } = await import('/src/utils/detailMedia.ts');
       const root = document.querySelector('main');
       root.innerHTML = prepareDetailMedia('<video src="/uploads/original.mp4"></video>', {
         '/uploads/original.mp4':{original:'/uploads/original.mp4',width:1280,height:720,
           videos:[{url:'/uploads/low.mp4',width:854,height:480,bytes:1000,label:'low'},
                   {url:'/uploads/hd.mp4',width:1280,height:720,bytes:2000,label:'hd'}]}});
-      window.cleanupMedia=attachDeferredMedia(root);
+      window.cleanupMedia=attachDetailMedia(root);
     }""")
-    page.get_by_label("视频清晰度").select_option("/uploads/hd.mp4")
-    page.wait_for_timeout(200)
-    assert requested == []
-    page.get_by_role("button", name="播放视频").click()
+    video = page.locator("video")
+    expect(video).to_have_attribute("src", "/uploads/low.mp4")
+    page.wait_for_function("document.querySelector('video').networkState === HTMLMediaElement.NETWORK_LOADING")
+    with page.expect_request("**/uploads/hd.mp4", timeout=5000), page.expect_request("**/uploads/original.mp4", timeout=5000):
+        page.get_by_label("视频清晰度").select_option("/uploads/hd.mp4")
     expect(page.get_by_role("button", name="重试播放")).to_be_enabled(timeout=5000)
-    assert any(url.endswith("/hd.mp4") for url in requested)
-    assert any(url.endswith("/original.mp4") for url in requested)
+    assert video.evaluate("v => v.paused && !v.controls && v.currentTime === 0")
     page.evaluate("window.cleanupMedia()")
-    assert page.locator("video").get_attribute("src") is None
+    assert video.get_attribute("src") is None
+
+
+def test_later_video_preloads_when_approaching_viewport(page):
+    page.route("**/uploads/**", lambda route: None)
+    page.evaluate("""async () => {
+      const { prepareDetailMedia, attachDetailMedia } = await import('/src/utils/detailMedia.ts');
+      const root = document.querySelector('main');
+      root.innerHTML = prepareDetailMedia('<video src="/uploads/first.mp4"></video>'
+        + '<div style="height:3000px"></div><video><source src="/uploads/second.mp4"></video>');
+      attachDetailMedia(root);
+    }""")
+    expect(page.locator("video").first).to_have_attribute("src", "/uploads/first.mp4")
+    second = page.locator("video").last
+    assert second.locator("source").get_attribute("src") is None
+    with page.expect_request("**/uploads/second.mp4"):
+        second.scroll_into_view_if_needed()
+    assert second.evaluate("v => v.paused && !v.controls")
 
 
 def test_failed_derivative_image_falls_back_to_original(page):
@@ -141,12 +158,12 @@ def test_failed_derivative_image_falls_back_to_original(page):
 
     page.route("**/uploads/**", image_route)
     page.evaluate("""async () => {
-      const { prepareDetailMedia, attachDeferredMedia } = await import('/src/utils/detailMedia.ts');
+      const { prepareDetailMedia, attachDetailMedia } = await import('/src/utils/detailMedia.ts');
       const root=document.querySelector('main');
       root.innerHTML=prepareDetailMedia('<img src="/uploads/full.gif">', {
         '/uploads/full.gif':{original:'/uploads/full.gif',width:320,height:240,
           images:[{url:'/uploads/missing.webp',width:320,height:240,bytes:1000}]}});
-      attachDeferredMedia(root);
+      attachDetailMedia(root);
     }""")
     page.wait_for_function("document.querySelector('img').naturalWidth > 0")
     assert any(url.endswith("missing.webp") for url in requested)
@@ -157,10 +174,10 @@ def test_failed_derivative_image_falls_back_to_original(page):
 def test_exhausted_nested_video_sources_allow_retry(page):
     page.route("**/uploads/**", lambda route: route.fulfill(status=404))
     page.evaluate("""async () => {
-      const { prepareDetailMedia, attachDeferredMedia } = await import('/src/utils/detailMedia.ts');
+      const { prepareDetailMedia, attachDetailMedia } = await import('/src/utils/detailMedia.ts');
       const root = document.querySelector('main');
       root.innerHTML = prepareDetailMedia('<video><source src="/uploads/failed.mp4" type="video/mp4"><source src="/uploads/failed.webm" type="video/webm"></video>');
-      attachDeferredMedia(root);
+      attachDetailMedia(root);
     }""")
     page.get_by_role("button", name="播放视频").click()
     expect(page.get_by_role("button", name="重试播放")).to_be_enabled(timeout=4000)
@@ -191,10 +208,10 @@ def test_pausing_buffering_video_is_not_reported_as_failure(page):
     held = []
     page.route("**/uploads/held.mp4", lambda route: held.append(route))
     page.evaluate("""async () => {
-      const { prepareDetailMedia, attachDeferredMedia }=await import('/src/utils/detailMedia.ts');
+      const { prepareDetailMedia, attachDetailMedia }=await import('/src/utils/detailMedia.ts');
       const root=document.querySelector('main');
       root.innerHTML=prepareDetailMedia('<video src="/uploads/held.mp4"></video>');
-      window.detachMedia = attachDeferredMedia(root);
+      window.detachMedia = attachDetailMedia(root);
     }""")
     try:
         page.get_by_role("button", name="播放视频").click()
@@ -211,10 +228,10 @@ def test_pausing_buffering_video_is_not_reported_as_failure(page):
 def test_retry_linked_image_does_not_follow_the_link(page):
     page.route("**/uploads/missing.jpg", lambda route: route.fulfill(status=404))
     page.evaluate("""async () => {
-      const { prepareDetailMedia, attachDeferredMedia }=await import('/src/utils/detailMedia.ts');
+      const { prepareDetailMedia, attachDetailMedia }=await import('/src/utils/detailMedia.ts');
       const root=document.querySelector('main');
       root.innerHTML=prepareDetailMedia('<a href="#linked-picture"><img src="/uploads/missing.jpg"></a>');
-      attachDeferredMedia(root);
+      attachDetailMedia(root);
     }""")
     page.get_by_role("button", name="重新加载图片").click()
     assert page.url == f"{BASE_URL}/__media_test"

@@ -40,7 +40,9 @@ if not video_path.exists():
                     str(video_path)], check=True, timeout=60)
 process_media(video_path, UPLOADS)
 video_url = f"/uploads/{video_name}"
-html = f'<p>媒体加载验证</p><img src="{urls[0]}" alt="测试图片"><video controls preload="metadata" src="{video_url}"></video>'
+html = (f'<p>媒体加载验证</p><img src="{urls[0]}" alt="测试图片">'
+        f'<figure class="media"><video controls preload="metadata" playsinline src="{video_url}" '
+        'style="max-width:100%;height:auto;display:block"></video></figure>')
 html += f'<p style="height:900px"></p><img src="{urls[1]}" alt="屏外图片">'
 
 app = Flask(__name__, static_folder=None)
@@ -50,7 +52,8 @@ app.after_request(disable_api_cache)
 
 @app.get("/__audit")
 def audit_entry():
-    return "<script>localStorage.setItem('bm_mobile_visitor_key_v2','media-fixture-only');location.replace('/products')</script>"
+    target = "/products/1" if request.args.get("detail") == "1" else "/products"
+    return f"<script>localStorage.setItem('bm_mobile_visitor_key_v2','media-fixture-only');location.replace('{target}')</script>"
 
 
 def product(i=0):
